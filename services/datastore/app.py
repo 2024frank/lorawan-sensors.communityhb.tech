@@ -12,6 +12,7 @@ Routes:
   GET /health
 """
 import os, json, sqlite3, threading, time
+from datetime import datetime, timezone
 import paho.mqtt.client as mqtt
 from flask import Flask, request, jsonify
 from surveys import init_surveys, surveys_blueprint
@@ -60,6 +61,9 @@ def init_db():
         bandwidth INTEGER,
         spreading_factor INTEGER,
         code_rate TEXT)""")
+    # The gateway's clock sometimes runs minutes ahead, so keep our own time too.
+    try: c.execute("ALTER TABLE receptions ADD COLUMN received_at TEXT")
+    except sqlite3.OperationalError: pass
     c.execute("CREATE INDEX IF NOT EXISTS idx_reception_device_gateway ON receptions(dev_eui, gateway_id, id)")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_reception_reading_gateway ON receptions(reading_id, gateway_id)")
     # Preserve the single gateway already present on historical reading rows.
@@ -169,19 +173,20 @@ def on_message(client, userdata, msg):
             else:
                 c.execute("INSERT OR IGNORE INTO latest(dev_eui,device,ts,rssi,snr,data,gw,src_id) VALUES(?,?,?,?,?,?,?,?)", vals)
             radio = radio_params(e)
+            received_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
             for reception in rx_infos:
                 gateway_id = (reception.get("gatewayId") or "").lower()
                 if not gateway_id:
                     continue
                 c.execute("""INSERT OR IGNORE INTO receptions(
                     reading_id,dev_eui,ts,f_cnt,gateway_id,rssi,snr,
-                    frequency,bandwidth,spreading_factor,code_rate)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    frequency,bandwidth,spreading_factor,code_rate,received_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (cur.lastrowid, eui,
                      e.get("time") or reception.get("nsTime") or reception.get("gwTime"),
                      e.get("fCnt"), gateway_id,
                      reception.get("rssi"), reception.get("snr"), radio["frequency"],
-                     radio["bandwidth"], radio["spreadingFactor"], radio["codeRate"]))
+                     radio["bandwidth"], radio["spreadingFactor"], radio["codeRate"], received_at))
         elif kind == "join":
             c.execute("INSERT INTO events(dev_eui,kind,ts,code,detail) VALUES(?,?,?,?,?)",
                       (eui, "join", e.get("time"), "JOIN", json.dumps({"devAddr": e.get("devAddr")})))

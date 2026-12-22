@@ -93,7 +93,9 @@ def surveys_blueprint(db):
                 return jsonify({"error": "not found"}), 404
             s = survey_dict(row)
             track = c.execute("SELECT t,lat,lng,accuracy FROM survey_track WHERE survey_id=? ORDER BY t", (sid,)).fetchall()
-            rx = c.execute("""SELECT id,ts,rssi,snr,f_cnt,spreading_factor,frequency FROM receptions
+            # A message cannot arrive before it was sent: if the gateway's time is
+            # later than ours, its clock was ahead, so the earlier one is right.
+            rx = c.execute("""SELECT id,COALESCE(MIN(ts,received_at),ts,received_at),rssi,snr,f_cnt,spreading_factor,frequency FROM receptions
                               WHERE dev_eui=? AND gateway_id=? AND id>? ORDER BY id LIMIT ?""",
                            (row[2], row[3], row[9], MAX_RECEPTIONS)).fetchall()
             return jsonify({"survey": s,
