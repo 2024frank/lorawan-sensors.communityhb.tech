@@ -61,9 +61,12 @@ def init_db():
         bandwidth INTEGER,
         spreading_factor INTEGER,
         code_rate TEXT)""")
-    # The gateway's clock sometimes runs minutes ahead, so keep our own time too.
-    try: c.execute("ALTER TABLE receptions ADD COLUMN received_at TEXT")
-    except sqlite3.OperationalError: pass
+    # The gateway's time is sometimes wrong. `ts` is the corrected time (see
+    # true_time); received_at is our own clock and gateway_ts is what the gateway
+    # said, so the fault stays visible. Rows from before these columns have NULL.
+    for col in ("received_at", "gateway_ts"):
+        try: c.execute("ALTER TABLE receptions ADD COLUMN %s TEXT" % col)
+        except sqlite3.OperationalError: pass
     c.execute("CREATE INDEX IF NOT EXISTS idx_reception_device_gateway ON receptions(dev_eui, gateway_id, id)")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_reception_reading_gateway ON receptions(reading_id, gateway_id)")
     # Preserve the single gateway already present on historical reading rows.
@@ -141,6 +144,27 @@ def radio_params(event):
         "codeRate": lora.get("codeRate"),
     }
 
+# The gateway miscounts its radio chip's counter now and then. That stamps a
+# message about 134 s (or 268 s) ahead, or 2^32 microseconds (71.6 min) behind.
+COUNTER_WRAP_S = 2**32 / 1e6
+
+def true_time(ts, received):
+    """The message's own time, or `received` (aware datetime) when that time is wrong.
+
+    A message cannot arrive before it was sent, so any time after `received` is
+    wrong. A time that is behind is normally a message delivered late and is kept,
+    unless it is behind by exactly one counter wrap.
+    """
+    fallback = received.isoformat(timespec="milliseconds")
+    try:
+        sent = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        behind = (received - sent).total_seconds()
+    except (AttributeError, TypeError, ValueError):   # missing, unreadable or without a zone
+        return fallback
+    if behind < 0 or abs(behind - COUNTER_WRAP_S) < 3:
+        return fallback
+    return ts
+
 # ---- MQTT consumer ----
 def on_connect(client, userdata, flags, rc):
     for kind in ("up", "join", "status", "log"):
@@ -149,8 +173,10 @@ def on_connect(client, userdata, flags, rc):
 
 def on_message(client, userdata, msg):
     try:
+        received = datetime.now(timezone.utc)
         kind = msg.topic.rsplit("/", 1)[-1]
         e = json.loads(msg.payload)
+        ts = true_time(e.get("time"), received)
         di = e.get("deviceInfo", {})
         eui = di.get("devEui")
         c = db()
@@ -161,11 +187,11 @@ def on_message(client, userdata, msg):
             data_str = json.dumps(e.get("object") or {})
             gw = (rx.get("gatewayId") or "").lower() or None
             cur = c.execute("INSERT INTO readings(dev_eui,device,ts,f_cnt,rssi,snr,data,gw) VALUES(?,?,?,?,?,?,?,?)",
-                            (eui, di.get("deviceName"), e.get("time"), e.get("fCnt"),
+                            (eui, di.get("deviceName"), ts, e.get("fCnt"),
                              rx.get("rssi"), rx.get("snr"), data_str, gw))
             # Maintain the latest table. A decoded frame always wins; an empty
             # frame only fills a device we've never heard decoded data from.
-            vals = (eui, di.get("deviceName"), e.get("time"), rx.get("rssi"), rx.get("snr"), data_str, gw, cur.lastrowid)
+            vals = (eui, di.get("deviceName"), ts, rx.get("rssi"), rx.get("snr"), data_str, gw, cur.lastrowid)
             if data_str not in ("", "{}"):
                 c.execute("""INSERT INTO latest(dev_eui,device,ts,rssi,snr,data,gw,src_id) VALUES(?,?,?,?,?,?,?,?)
                     ON CONFLICT(dev_eui) DO UPDATE SET device=excluded.device, ts=excluded.ts,
@@ -173,32 +199,31 @@ def on_message(client, userdata, msg):
             else:
                 c.execute("INSERT OR IGNORE INTO latest(dev_eui,device,ts,rssi,snr,data,gw,src_id) VALUES(?,?,?,?,?,?,?,?)", vals)
             radio = radio_params(e)
-            received_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+            received_at = received.isoformat(timespec="milliseconds")
             for reception in rx_infos:
                 gateway_id = (reception.get("gatewayId") or "").lower()
                 if not gateway_id:
                     continue
                 c.execute("""INSERT OR IGNORE INTO receptions(
                     reading_id,dev_eui,ts,f_cnt,gateway_id,rssi,snr,
-                    frequency,bandwidth,spreading_factor,code_rate,received_at)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    frequency,bandwidth,spreading_factor,code_rate,received_at,gateway_ts)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (cur.lastrowid, eui,
-                     e.get("time") or reception.get("nsTime") or reception.get("gwTime"),
-                     e.get("fCnt"), gateway_id,
+                     ts, e.get("fCnt"), gateway_id,
                      reception.get("rssi"), reception.get("snr"), radio["frequency"],
-                     radio["bandwidth"], radio["spreadingFactor"], radio["codeRate"], received_at))
+                     radio["bandwidth"], radio["spreadingFactor"], radio["codeRate"], received_at, e.get("time")))
         elif kind == "join":
             c.execute("INSERT INTO events(dev_eui,kind,ts,code,detail) VALUES(?,?,?,?,?)",
-                      (eui, "join", e.get("time"), "JOIN", json.dumps({"devAddr": e.get("devAddr")})))
+                      (eui, "join", ts, "JOIN", json.dumps({"devAddr": e.get("devAddr")})))
         elif kind == "status":
             detail = {"battery": e.get("batteryLevel"), "margin": e.get("margin"),
                       "extPower": e.get("externalPowerSource"),
                       "batteryUnavailable": e.get("batteryLevelUnavailable")}
             c.execute("INSERT INTO events(dev_eui,kind,ts,code,detail) VALUES(?,?,?,?,?)",
-                      (eui, "status", e.get("time"), "STATUS", json.dumps(detail)))
+                      (eui, "status", ts, "STATUS", json.dumps(detail)))
         elif kind == "log":
             c.execute("INSERT INTO events(dev_eui,kind,ts,code,detail,level) VALUES(?,?,?,?,?,?)",
-                      (eui, "log", e.get("time"), e.get("code"), e.get("description"), e.get("level")))
+                      (eui, "log", ts, e.get("code"), e.get("description"), e.get("level")))
         c.commit(); c.close()
         print("stored %s from %s" % (kind, eui), flush=True)
     except Exception as ex:

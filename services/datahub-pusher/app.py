@@ -17,6 +17,7 @@ Config (env):
 """
 import os, json, time, threading
 import urllib.request
+from datetime import datetime, timezone
 import paho.mqtt.client as mqtt
 
 DATAHUB_URL = os.environ.get("DATAHUB_URL", "").strip()
@@ -41,6 +42,28 @@ def log_push_result(eui: str, style: str, info: str, ok: bool):
     if now - _last_failure_log.get(sig, 0) >= FAILURE_LOG_INTERVAL:
         _last_failure_log[sig] = now
         log(f"push {eui} {style} -> {info} (repeated failures suppressed for {FAILURE_LOG_INTERVAL}s)")
+
+# The gateway miscounts its radio chip's counter now and then. That stamps a
+# message about 134 s (or 268 s) ahead, or 2^32 microseconds (71.6 min) behind.
+COUNTER_WRAP_S = 2**32 / 1e6
+
+# Same rule as services/datastore/app.py, which runs in its own container.
+def true_time(ts, received):
+    """The message's own time, or `received` (aware datetime) when that time is wrong.
+
+    A message cannot arrive before it was sent, so any time after `received` is
+    wrong. A time that is behind is normally a message delivered late and is kept,
+    unless it is behind by exactly one counter wrap.
+    """
+    fallback = received.isoformat(timespec="milliseconds")
+    try:
+        sent = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        behind = (received - sent).total_seconds()
+    except (AttributeError, TypeError, ValueError):   # missing, unreadable or without a zone
+        return fallback
+    if behind < 0 or abs(behind - COUNTER_WRAP_S) < 3:
+        return fallback
+    return ts
 
 def push(reading: dict) -> bool:
     """POST one reading to Data Hub as a per-sensor CSV. True on success."""
@@ -115,13 +138,14 @@ def on_connect(client, userdata, flags, rc):
 
 def on_message(client, userdata, msg):
     try:
+        received = datetime.now(timezone.utc)
         e = json.loads(msg.payload)
         di = e.get("deviceInfo", {})
         eui = (di.get("devEui") or "").lower()
         if eui not in DEVICE_TOKENS:
             return
         reading = {"devEui": eui, "device": di.get("deviceName"),
-                   "time": e.get("time"), "data": e.get("object") or {}}
+                   "time": true_time(e.get("time"), received), "data": e.get("object") or {}}
         if not push(reading):
             queue_pending(reading)
             log(f"queued reading from {eui} (pending: endpoint unset or down)")
