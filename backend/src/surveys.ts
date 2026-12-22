@@ -1,7 +1,7 @@
 // Signal surveys: someone carries a board and a phone, the phone sends its
 // position, and we match it by time to what the gateway heard.
 import type { Hono } from "hono";
-import { matchSurvey, type MatchResult, type Reception, type TrackPoint } from "./survey-match.js";
+import { matchSurvey, settled, type MatchResult, type Reception, type TrackPoint } from "./survey-match.js";
 import type { AppUser } from "./store.js";
 
 type Org = { tenantId: string; appId: string };
@@ -124,7 +124,7 @@ export function registerSurveys(app: Hono, d: Deps) {
       survey: shown(u, s.survey), ...run(s, Date.now()),
       gateway: (await d.gateways(org)).find(g => g.eui === s.survey.gatewayId) ?? null,
       // The path someone took is more personal than the dots.
-      track: manage ? s.track.map(p => [p.lng, p.lat]) : null,
+      track: manage ? settled(s.track).map(p => [p.lng, p.lat]) : null,
       serverTime: Date.now(),
     });
   }));
