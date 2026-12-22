@@ -14,6 +14,7 @@ Routes:
 import os, json, sqlite3, threading, time
 import paho.mqtt.client as mqtt
 from flask import Flask, request, jsonify
+from surveys import init_surveys, surveys_blueprint
 
 DB        = os.environ.get("DB_PATH", "/data/readings.db")
 MQTT_HOST = os.environ.get("MQTT_HOST", "mosquitto")
@@ -93,6 +94,7 @@ def init_db():
     c.execute("""INSERT OR IGNORE INTO latest(dev_eui,device,ts,rssi,snr,data,gw,src_id)
         SELECT r.dev_eui,r.device,r.ts,r.rssi,r.snr,r.data,r.gw,r.id FROM readings r
         JOIN (SELECT dev_eui, MAX(id) mid FROM readings GROUP BY dev_eui) g ON r.id=g.mid""")
+    init_surveys(c)
     c.commit(); c.close()
 
 def rowdict(r):
@@ -213,6 +215,7 @@ def mqtt_loop():
 
 # ---- HTTP read API ----
 app = Flask(__name__)
+app.register_blueprint(surveys_blueprint(db))
 
 @app.after_request
 def cors(r):

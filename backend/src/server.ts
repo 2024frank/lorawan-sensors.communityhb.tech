@@ -13,6 +13,7 @@ import jwt from "jsonwebtoken";
 import { cs, verifyCredentials } from "./chirpstack.js";
 import { store, save, userByEmail, hashPassword, verifyPassword, sha256, randomId, randomHex, type AppUser, type DeviceConfig, type DeviceToken } from "./store.js";
 import { sendMail, welcomeOrgEmail, addedUserEmail, operatorEmail } from "./mailer.js";
+import { registerSurveys } from "./surveys.js";
 import { cadenceConfirmation, intervalMinutes, sensorHealth } from "./device-health.js";
 
 const PORT = Number(process.env.PORT ?? 4000);
@@ -980,6 +981,21 @@ app.post("/coverage-sessions/:id/stop", async (c) => {
   const org = await orgOf(authUser(c)!);
   if (session.orgId !== org.tenantId) return c.json({ error: "coverage session not found" }, 404);
   return c.json({ session: { ...publicCoverageSession(id, session), stoppedAt: new Date().toISOString() } });
+});
+
+// ---------- signal surveys (the Signal Mapper app) ----------
+registerSurveys(app, {
+  baseUrl: READINGS_URL.replace(/\/readings$/, ""),
+  user: authUser,
+  org: orgOf,
+  ownsDevice: async (eui, org) => Boolean(await ownedDevice(eui, org as Org)),
+  gateways: async (org) => ((await cs<any>("GET", `/api/gateways?limit=100&tenantId=${org.tenantId}`)).result ?? []).map((g: any) => {
+    const lat = Number(g.location?.latitude ?? NaN), lng = Number(g.location?.longitude ?? NaN);
+    return { eui: String(g.gatewayId).toLowerCase(), name: g.name, location: Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? { lat, lng } : null };
+  }),
+  users: () => store.get().users,
+  newId: randomId,
+  hash: sha256,
 });
 
 // ---------- downlink commands ----------
