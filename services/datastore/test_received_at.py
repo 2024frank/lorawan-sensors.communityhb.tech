@@ -38,5 +38,33 @@ class ReceivedAt(unittest.TestCase):
         self.assertEqual(rx[3], late)
         self.assertEqual(rx[4], normal)
 
+    def test_saved_times(self):
+        app.init_db()
+        web = app.app.test_client()
+        now = datetime.now(timezone.utc)
+        wrap = app.COUNTER_WRAP_S
+        self.assertEqual(app.true_time(iso(-0.25)[:-6] + "Z", now)[-1], "Z")   # normal: left alone
+        for good in (iso(-0.25), iso(-55), iso(-wrap + 60), iso(-wrap - 60)):
+            self.assertEqual(app.true_time(good, now), good)
+        for bad in (iso(134.2), iso(268.4), iso(-wrap - 0.25), None, "", "junk", "2026-12-22T08:00:00"):
+            self.assertEqual(app.true_time(bad, now), now.isoformat(timespec="milliseconds"))
+
+        # Every table gets the corrected time, and the gateway's own is kept.
+        dev, sent = "cc" * 8, iso(134.2)
+        before = datetime.now(timezone.utc)
+        app.on_message(None, None, SimpleNamespace(topic=f"application/x/device/{dev}/event/up", payload=json.dumps({
+            "time": sent, "fCnt": 1, "deviceInfo": {"devEui": dev, "deviceName": "t"}, "object": {"t": 1},
+            "rxInfo": [{"gatewayId": GW, "rssi": -90, "snr": 5}]}).encode()))
+        app.on_message(None, None, SimpleNamespace(topic=f"application/x/device/{dev}/event/join", payload=json.dumps({
+            "time": sent, "deviceInfo": {"devEui": dev}}).encode()))
+        c = app.db()
+        saved = [c.execute(f"SELECT ts FROM {t} WHERE dev_eui=?", (dev,)).fetchone()[0]
+                 for t in ("readings", "latest", "receptions", "events")]
+        raw = c.execute("SELECT gateway_ts FROM receptions WHERE dev_eui=?", (dev,)).fetchone()[0]
+        c.close()
+        for ts in saved:
+            self.assertLess(abs((datetime.fromisoformat(ts) - before).total_seconds()), 5)
+        self.assertEqual(raw, sent)
+
 if __name__ == "__main__":
     unittest.main()
