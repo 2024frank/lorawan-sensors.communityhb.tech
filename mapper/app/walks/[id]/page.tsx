@@ -35,9 +35,9 @@ function Walk() {
     <p className="mt-3 text-ink">{d.heard ? <>The gateway heard <strong>{d.heard} of about {sent}</strong> messages ({Math.round(d.heard / sent * 100)}%).</> : "The gateway heard nothing on this walk. The board may have been off or not joined, so nothing is drawn."}{d.noLocation > 0 && ` ${d.noLocation} had no usable location and are not on the map.`}</p>
     <div className="mt-6 flex flex-wrap gap-3">
       {!s.stoppedAt && s.canManage && <Button size="sm" onClick={() => act(async () => { await api.stop(id); await get(); })}><Square size={16} aria-hidden="true" />Stop walk</Button>}
-      <Button size="sm" variant="secondary" onClick={() => act(csv)}><Download size={16} aria-hidden="true" />Download messages</Button>
-      <Button size="sm" variant="secondary" onClick={() => act(png)}><ImageIcon size={16} aria-hidden="true" />Save map picture</Button>
-      {map && <Button size="sm" variant="secondary" onClick={() => save(estimateCsv(map), `${file}-estimate.csv`)}><Download size={16} aria-hidden="true" />Download estimate</Button>}
+      <Button size="sm" variant="secondary" onClick={() => act(csv)}><Download size={16} aria-hidden="true" />Messages (CSV)</Button>
+      <Button size="sm" variant="secondary" onClick={() => act(png)}><ImageIcon size={16} aria-hidden="true" />Map (PNG)</Button>
+      {map && <Button size="sm" variant="secondary" onClick={() => save(estimateCsv(map), `${file}-estimate.csv`)}><Download size={16} aria-hidden="true" />Estimate (CSV)</Button>}
       {s.canManage && <><Button size="sm" variant="secondary" onClick={() => { const n = prompt("New name", s.name)?.trim(); if (n) act(async () => { await api.rename(id, n); await get(); }); }}><Pencil size={16} aria-hidden="true" />Rename</Button>
         <Button size="sm" variant="danger" onClick={() => { if (confirm(`Delete "${s.name}" and its location history? This can't be undone.`)) act(async () => { await api.remove(id); router.replace("/walks"); }); }}><Trash2 size={16} aria-hidden="true" />Delete</Button></>}
     </div>
