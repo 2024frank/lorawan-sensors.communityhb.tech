@@ -25,8 +25,10 @@ function Home() {
   const mixed = useMemo(() => new Set(points.map(p => p.gw)).size > 1, [points]);
   const estimate = useEstimate(points, !mixed), walks = data?.items.filter(w => w.points.length).length ?? 0;
   const picture = useRef<(() => Promise<HTMLCanvasElement>) | null>(null), map = typeof estimate === "string" ? null : estimate;
+  const [saving, setSaving] = useState(false), [problem, setProblem] = useState("");
   const png = async () => {
     if (!picture.current) return;
+    setProblem("");
     const gw = new Set(points.map(p => p.gw)), names = data!.gateways.filter(g => gw.has(g.eui)).map(g => g.name).join(", ");
     const heard = points.filter(p => p.level !== "missed").length;
     const line = [names, boards.find(b => b.eui === device)?.name, days && `Last ${days === "1" ? "day" : `${days} days`}`, `${walks} ${walks === 1 ? "walk" : "walks"}, ${heard} of ${points.length} mapped messages heard`].filter(Boolean).join(". ");
@@ -39,16 +41,17 @@ function Home() {
       <Select aria-label="Sensor" value={device} onChange={e => setDevice(e.target.value)} className="h-11 px-3 pr-8 text-[0.9375rem] sm:w-60"><option value="">Sensors</option>{boards.map(b => <option key={b.eui} value={b.eui}>{b.name}</option>)}</Select>
       <Select aria-label="Date" value={days} onChange={e => setDays(e.target.value)} className="h-11 px-3 pr-8 text-[0.9375rem] sm:w-40"><option value="">Any date</option><option value="1">Last day</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></Select>
     </div>
-    <SignalMap label="Map of signal strength" points={points} gateways={shown} picture={picture} estimate={map} layer={layer} className="min-h-0 flex-1" />
-    <div className="border-t border-line bg-paper px-4 py-3 sm:px-6">
+    <SignalMap label="Map of signal strength" points={points} gateways={shown} picture={picture} estimate={map} layer={layer} className="min-h-[45%] flex-1" />
+    <div className="min-h-0 overflow-y-auto border-t border-line bg-paper px-4 py-3 sm:px-6">
       {error ? <p role="alert" className="text-danger">{error}</p> : !data ? <p className="text-muted">Loading walks…</p> : points.length ? <><div className="flex flex-wrap items-center justify-between gap-x-4"><Legend points={points} /><LayerPicker value={layer} set={setLayer} /></div>
         {mixed ? layer !== "off" && <p className="text-[0.875rem] text-muted">Choose one gateway above to see the estimate between the dots.</p> : <EstimateKey layer={layer} estimate={estimate} />}
-        <p className="mt-1 text-[0.8125rem] text-muted">From {walks} {walks === 1 ? "walk" : "walks"}. Shows how well the gateway hears a sensor. It does not show whether replies reach the sensor.</p>
         <div className="mt-1 flex flex-wrap items-center gap-x-4 text-[0.875rem]"><span className="text-muted">Export</span>
-          <button className="link min-h-9" onClick={() => png().catch(e => setError(e.message))}>Map (PNG)</button>
+          <button className="link min-h-9 disabled:opacity-50" disabled={saving || estimate === "working"} onClick={() => { setSaving(true); png().catch(e => setProblem(e.message)).finally(() => setSaving(false)); }}>{saving ? "Saving map…" : "Map (PNG)"}</button>
           <button className="link min-h-9" onClick={() => save(messagesCsv(data.items), "signal-messages.csv")}>Messages (CSV)</button>
           {map && <button className="link min-h-9" onClick={() => save(estimateCsv(map), "signal-estimate.csv")}>Estimate (CSV)</button>}
-        </div></>
+        </div>
+        {problem && <p role="alert" className="text-[0.875rem] text-danger">{problem}</p>}
+        <p className="mt-1 text-[0.8125rem] text-muted">From {walks} {walks === 1 ? "walk" : "walks"}. Shows how well the gateway hears a sensor. It does not show whether replies reach the sensor.</p></>
         : <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-muted">{filtered ? "No walks match these filters." : "No walks yet. Record one to see the signal here."}</p>{!filtered && <ButtonLink href="/record" size="sm">Record a walk</ButtonLink>}</div>}
     </div>
   </div>;

@@ -8,6 +8,7 @@ import type { Estimate } from "@/lib/estimate";
 import { LAYERS, LEVELS, level, type Layer } from "./signal";
 
 type Props = { points: Point[]; gateways: Place[]; track?: [number, number][] | null; me?: Fix | null; className?: string; follow?: boolean; estimate?: Estimate | null; layer?: Layer; label: string; picture?: RefObject<(() => Promise<HTMLCanvasElement>) | null> };
+const PICTURE_WAIT_MS = 15_000; // a slow phone connection; after this, save what has loaded
 const fc = (features: GeoJSON.Feature[]): GeoJSON.FeatureCollection => ({ type: "FeatureCollection", features });
 
 export default function SignalMap({ points, gateways, track, me, className, follow, estimate = null, layer = "off", label, picture }: Props) {
@@ -102,20 +103,28 @@ export default function SignalMap({ points, gateways, track, me, className, foll
     if (layer !== "off") m.setPaintProperty("heat", "fill-color", ["interpolate", ["linear"], ["get", layer], ...LAYERS[layer].stops.flat()]);
   }, [ready, layer]);
 
-  // The canvas can only be read while a frame is being drawn.
+  // Waits for the background and the estimate, so an early press never saves a
+  // blank map. The canvas can only be read while a frame is being drawn.
+  const isReady = useRef(false); isReady.current = ready;
   useEffect(() => {
-    const m = map.current; if (!m || !ready || !picture) return;
-    picture.current = () => new Promise(done => {
-      m.once("render", () => {
-        const from = m.getCanvas(), copy = document.createElement("canvas");
-        copy.width = from.width; copy.height = from.height;
-        copy.getContext("2d")!.drawImage(from, 0, 0);
-        done(copy);
+    if (!picture) return;
+    picture.current = async () => {
+      const until = Date.now() + PICTURE_WAIT_MS;
+      while (!(isReady.current && map.current?.loaded()) && Date.now() < until) await new Promise(r => setTimeout(r, 100));
+      const m = map.current;
+      if (!m || !isReady.current) throw new Error("The map hasn't loaded yet. Try again in a moment.");
+      return new Promise(done => {
+        m.once("render", () => {
+          const from = m.getCanvas(), copy = document.createElement("canvas");
+          copy.width = from.width; copy.height = from.height;
+          copy.getContext("2d")!.drawImage(from, 0, 0);
+          done(copy);
+        });
+        m.triggerRepaint();
       });
-      m.triggerRepaint();
-    });
+    };
     return () => { picture.current = null; };
-  }, [ready, picture]);
+  }, [picture]);
 
   useEffect(() => {
     const m = map.current; if (!m || !ready) return;

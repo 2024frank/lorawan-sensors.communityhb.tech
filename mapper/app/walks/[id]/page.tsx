@@ -13,7 +13,7 @@ import { ago, day } from "@/lib/utils";
 const SignalMap = dynamic(() => import("@/components/signal-map"), { ssr: false });
 function Walk() {
   const { id } = useParams<{ id: string }>(), router = useRouter();
-  const [d, setD] = useState<SurveyDetail | null>(null), [error, setError] = useState(""), [layer, setLayer] = useState<Layer>("signal");
+  const [d, setD] = useState<SurveyDetail | null>(null), [error, setError] = useState(""), [layer, setLayer] = useState<Layer>("signal"), [saving, setSaving] = useState(false);
   const picture = useRef<(() => Promise<HTMLCanvasElement>) | null>(null), points = useMemo(() => d?.points ?? [], [d]), estimate = useEstimate(points, !!d?.finished);
   const get = useCallback(() => api.walk(id).then(x => { setD(x); setError(""); }).catch(e => setError(e.message)), [id]);
   useEffect(() => { get(); }, [get]);
@@ -36,7 +36,7 @@ function Walk() {
     <div className="mt-6 flex flex-wrap gap-3">
       {!s.stoppedAt && s.canManage && <Button size="sm" onClick={() => act(async () => { await api.stop(id); await get(); })}><Square size={16} aria-hidden="true" />Stop walk</Button>}
       <Button size="sm" variant="secondary" onClick={() => act(csv)}><Download size={16} aria-hidden="true" />Messages (CSV)</Button>
-      <Button size="sm" variant="secondary" onClick={() => act(png)}><ImageIcon size={16} aria-hidden="true" />Map (PNG)</Button>
+      <Button size="sm" variant="secondary" disabled={saving || estimate === "working"} onClick={() => { setSaving(true); act(png).finally(() => setSaving(false)); }}><ImageIcon size={16} aria-hidden="true" />{saving ? "Saving map…" : "Map (PNG)"}</Button>
       {map && <Button size="sm" variant="secondary" onClick={() => save(estimateCsv(map), `${file}-estimate.csv`)}><Download size={16} aria-hidden="true" />Estimate (CSV)</Button>}
       {s.canManage && <><Button size="sm" variant="secondary" onClick={() => { const n = prompt("New name", s.name)?.trim(); if (n) act(async () => { await api.rename(id, n); await get(); }); }}><Pencil size={16} aria-hidden="true" />Rename</Button>
         <Button size="sm" variant="danger" onClick={() => { if (confirm(`Delete "${s.name}" and its location history? This can't be undone.`)) act(async () => { await api.remove(id); router.replace("/walks"); }); }}><Trash2 size={16} aria-hidden="true" />Delete</Button></>}
