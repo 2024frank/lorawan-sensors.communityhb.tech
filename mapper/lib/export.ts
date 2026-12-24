@@ -1,4 +1,5 @@
 import { LAYERS, LEVELS, TRUST, type Layer } from "@/components/signal";
+import type { MapWalk } from "./api";
 import type { Estimate, Trust } from "./estimate";
 
 export function save(data: Blob, name: string) {
@@ -10,6 +11,14 @@ export function save(data: Blob, name: string) {
 export function estimateCsv(e: Estimate) {
   const rows = e.cells.map(c => [c.lat.toFixed(6), c.lng.toFixed(6), c.signal.toFixed(2), c.unsure.toFixed(2), c.chance.toFixed(3)].join(","));
   return new Blob([["lat,lng,signal_to_spare_db,uncertainty_db,chance_heard", ...rows].join("\n") + "\n"], { type: "text/csv" });
+}
+
+/** Every message on the combined map, with the walk it came from. */
+export function messagesCsv(walks: MapWalk[]) {
+  // People name walks, so quote the name and stop spreadsheets running it as a formula.
+  const text = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
+  const rows = walks.flatMap(w => w.points.map(p => [text(w.name), w.devEui, w.gatewayId, p.time, p.lat.toFixed(6), p.lng.toFixed(6), Math.round(p.accuracy), p.level, p.estimated, p.rssi ?? "", p.snr ?? "", p.spreadingFactor ?? "", p.marginDb ?? ""].join(",")));
+  return new Blob([["walk,sensor,gateway,time,latitude,longitude,accuracy_m,signal,estimated,rssi_dbm,snr_db,spreading_factor,signal_to_spare_db", ...rows].join("\n") + "\n"], { type: "text/csv" });
 }
 
 /** The map as a picture that explains itself: title, key and how far to trust it. */
