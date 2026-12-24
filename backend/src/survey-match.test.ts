@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { locate, matchSurvey, levelOf, snrMargin, type Reception, type TrackPoint } from "./survey-match.js";
+import { locate, matchSurvey, settled, levelOf, snrMargin, type Reception, type TrackPoint } from "./survey-match.js";
 
 const T0 = Date.parse("2026-12-21T15:00:00Z");
 const at = (s: number) => T0 + s * 1000;
@@ -23,6 +23,22 @@ test("one neighbour must be within 5 s", () => {
 });
 test("poor accuracy has no location", () => assert.equal(locate([p(0, 41, 8), p(10, 42, 80)], at(5)), null));
 test("empty track has no location", () => assert.equal(locate([], at(5)), null));
+
+test("a rough first position is dropped once the phone snaps to the real one", () => {
+  const guess = [p(0, 41, 14), p(2, 41, 17)], real = [p(5, 41.00114, 6), p(7, 41.00115, 6)]; // 127 m in 3 s
+  assert.deepEqual(settled([...guess, ...real]), real);
+  // A message sent long before the snap has no known place.
+  const r = run([p(0, 41, 14), p(10, 41, 17), p(13, 41.00114, 6), p(15, 41.00115, 6)], [rx(2, 0), rx(14, 1)], 15);
+  assert.equal(r.points.length, 1); assert.equal(r.noLocation, 1);
+});
+test("walking, driving and later jumps keep the whole track", () => {
+  assert.equal(settled(walk(60)).length, 13);
+  const car = Array.from({ length: 10 }, (_, i) => p(i * 5, 41 + i * 0.001)); // 22 m/s
+  assert.equal(settled(car).length, 10);
+  const late = [p(0, 41), p(200, 41), p(203, 41.01)];
+  assert.equal(settled(late).length, 3);
+  assert.deepEqual(settled([]), []);
+});
 
 test("levels follow the SNR margin", () => {
   assert.equal(snrMargin(-12, 10), 3); assert.equal(snrMargin(-7, 7), 0.5);

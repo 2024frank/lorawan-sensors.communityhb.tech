@@ -36,6 +36,21 @@ export function levelOf(margin: number | null): Level {
   return margin > 10 ? "strong" : margin >= 5 ? "good" : "weak";
 }
 
+// A phone often starts from a rough guess, then snaps to the real place. When
+// the position jumps faster than anyone travels, even allowing for the stated
+// accuracy, everything before the jump is that guess. Only the start is judged:
+// later on there is no telling which side of a jump is wrong.
+const SETTLE_MS = 120_000, MAX_SPEED_MS = 30;
+export function settled(track: TrackPoint[]): TrackPoint[] {
+  let from = 0;
+  for (let i = 1; i < track.length && track[i].t - track[0].t <= SETTLE_MS; i++) {
+    const a = track[i - 1], b = track[i];
+    const y = (b.lat - a.lat) * 111_320, x = (b.lng - a.lng) * 111_320 * Math.cos(a.lat * Math.PI / 180);
+    if (Math.hypot(x, y) - a.accuracy - b.accuracy > MAX_SPEED_MS * Math.max(1, (b.t - a.t) / 1000)) from = i;
+  }
+  return track.slice(from);
+}
+
 export function locate(track: TrackPoint[], t: number): { lat: number; lng: number; accuracy: number } | null {
   // track is sorted by time; find the first point at or after t
   let lo = 0, hi = track.length;
@@ -62,7 +77,7 @@ export function matchSurvey(input: {
 }): MatchResult {
   const { startedAt, endedAt, finished } = input;
   const step = input.intervalSeconds * 1000;
-  const track = [...input.track].sort((a, b) => a.t - b.t);
+  const track = settled([...input.track].sort((a, b) => a.t - b.t));
 
   const seen = new Set<string>();
   const heard = input.receptions
